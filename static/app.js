@@ -1,0 +1,400 @@
+(() => {
+  const inputSource = document.getElementById("input-source");
+  const inputAi = document.getElementById("input-ai");
+  const dropSource = document.getElementById("drop-source");
+  const dropAi = document.getElementById("drop-ai");
+  const nameSource = document.getElementById("name-source");
+  const nameAi = document.getElementById("name-ai");
+  const btnAnalyze = document.getElementById("btn-analyze");
+  const analyzeStatus = document.getElementById("analyze-status");
+  const selectTargetFps = document.getElementById("select-target-fps");
+  const targetFpsWrap = document.getElementById("target-fps-wrap");
+
+  const panelAnalysis = document.getElementById("panel-analysis");
+  const panelOptions = document.getElementById("panel-options");
+  const panelProgress = document.getElementById("panel-progress");
+
+  const checkAudio = document.getElementById("check-audio");
+  const audioHint = document.getElementById("audio-hint");
+  const selectQuality = document.getElementById("select-quality");
+  const selectCodec = document.getElementById("select-codec");
+  const btnProcess = document.getElementById("btn-process");
+
+  const progressLabel = document.getElementById("progress-label");
+  const progressPercent = document.getElementById("progress-percent");
+  const progressBar = document.getElementById("progress-bar");
+  const statFrames = document.getElementById("stat-frames");
+  const statFps = document.getElementById("stat-fps");
+  const statSpeed = document.getElementById("stat-speed");
+  const statEta = document.getElementById("stat-eta");
+
+  const resultBox = document.getElementById("result-box");
+  const resultFilename = document.getElementById("result-filename");
+  const resultVerify = document.getElementById("result-verify");
+  const btnDownload = document.getElementById("btn-download");
+  const btnCleanupJob = document.getElementById("btn-cleanup-job");
+  const btnCleanupAll = document.getElementById("btn-cleanup-all");
+  const errorBox = document.getElementById("error-box");
+
+  let sourceFile = null;
+  let aiFile = null;
+  let currentJobId = null;
+  let eventSource = null;
+
+  function formatEta(seconds) {
+    if (seconds === null || seconds === undefined || !isFinite(seconds)) return "—";
+    const s = Math.max(0, Math.round(seconds));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return m > 0 ? `${m}m ${String(rem).padStart(2, "0")}s` : `${rem}s`;
+  }
+
+  function updateAnalyzeReady() {
+    btnAnalyze.disabled = !aiFile;
+    const hasSource = Boolean(sourceFile);
+    selectTargetFps.disabled = hasSource;
+    targetFpsWrap.classList.toggle("disabled", hasSource);
+  }
+
+  function bindDropzone(zone, input, onFile) {
+    input.addEventListener("change", () => {
+      if (input.files && input.files[0]) onFile(input.files[0]);
+    });
+
+    ["dragenter", "dragover"].forEach((evt) => {
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.add("dragover");
+      });
+    });
+
+    ["dragleave", "drop"].forEach((evt) => {
+      zone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        zone.classList.remove("dragover");
+      });
+    });
+
+    zone.addEventListener("drop", (e) => {
+      const file = e.dataTransfer?.files?.[0];
+      if (file) onFile(file);
+    });
+  }
+
+  selectTargetFps.addEventListener("change", () => {
+    if (aiFile && !sourceFile) runAnalyze();
+  });
+
+  bindDropzone(dropSource, inputSource, (file) => {
+    sourceFile = file;
+    nameSource.textContent = file.name;
+    dropSource.classList.add("ready");
+    updateAnalyzeReady();
+    if (aiFile) runAnalyze();
+  });
+
+  bindDropzone(dropAi, inputAi, (file) => {
+    aiFile = file;
+    nameAi.textContent = file.name;
+    dropAi.classList.add("ready");
+    updateAnalyzeReady();
+    runAnalyze();
+  });
+
+  function showError(msg) {
+    errorBox.textContent = msg;
+    errorBox.classList.remove("hidden");
+  }
+
+  function clearError() {
+    errorBox.textContent = "";
+    errorBox.classList.add("hidden");
+  }
+
+  async function runAnalyze({ silent = false } = {}) {
+    if (!aiFile) return null;
+
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+
+    if (currentJobId) {
+      fetch(`/api/cleanup/${currentJobId}`, { method: "DELETE" }).catch(() => {});
+      currentJobId = null;
+    }
+
+    btnAnalyze.disabled = true;
+    analyzeStatus.textContent = "Upload et analyse ffprobe en cours...";
+    if (!silent) {
+      panelAnalysis.classList.add("hidden");
+      panelOptions.classList.add("hidden");
+      panelProgress.classList.add("hidden");
+    }
+    resultBox.classList.add("hidden");
+    btnDownload.disabled = false;
+    clearError();
+
+    const form = new FormData();
+    if (sourceFile) {
+      form.append("source_file", sourceFile);
+    } else {
+      form.append("target_fps", selectTargetFps.value);
+    }
+    form.append("ai_file", aiFile);
+
+    try {
+      const res = await fetch("/api/analyze", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Erreur lors de l'analyse.");
+
+      currentJobId = data.job_id;
+      renderAnalysis(data);
+      analyzeStatus.textContent = "Analyse terminée.";
+      return currentJobId;
+    } catch (err) {
+      analyzeStatus.textContent = `Erreur : ${err.message}`;
+      showError(err.message);
+      return null;
+    } finally {
+      updateAnalyzeReady();
+    }
+  }
+
+  function renderAnalysis(data) {
+    const { source, ai, sync_plan, standalone } = data;
+
+    document.getElementById("meta-src-name").textContent = standalone
+      ? `Cible virtuelle — ${sync_plan.target_fps} fps (sans Rush Source)`
+      : source.filename;
+    document.getElementById("meta-src-summary").textContent =
+      `${source.fps_label} fps | ${source.nb_frames} frames | ${source.duration.toFixed(2)}s`;
+    document.getElementById("meta-src-res").textContent = `${source.width}×${source.height}`;
+    document.getElementById("meta-src-vcodec").textContent = source.video_codec;
+    document.getElementById("meta-src-audio").textContent = source.has_audio
+      ? `Oui (${source.audio_codec})`
+      : "Aucune";
+
+    document.getElementById("meta-ai-name").textContent = ai.filename;
+    document.getElementById("meta-ai-summary").textContent =
+      `${ai.fps_label} fps | ${ai.nb_frames} frames | ${ai.duration.toFixed(2)}s`;
+    document.getElementById("meta-ai-res").textContent = `${ai.width}×${ai.height}`;
+    document.getElementById("meta-ai-vcodec").textContent = ai.video_codec;
+    document.getElementById("meta-ai-audio").textContent = ai.has_audio
+      ? `Oui (${ai.audio_codec})`
+      : "Aucune";
+
+    document.getElementById("sync-pts").textContent = `×${sync_plan.pts_factor}`;
+    const driftSign = sync_plan.duration_drift_ms >= 0 ? "+" : "";
+    document.getElementById("sync-drift").textContent = `${driftSign}${sync_plan.duration_drift_ms} ms`;
+    const deltaSign = sync_plan.frame_delta >= 0 ? "+" : "";
+    document.getElementById("sync-delta").textContent = `${deltaSign}${sync_plan.frame_delta} fr`;
+    document.getElementById("sync-target").textContent =
+      `${sync_plan.target_fps} fps / ${sync_plan.target_frames} fr`;
+
+    const audioLabel = document.querySelector("#audio-option-row span");
+    if (audioLabel) {
+      audioLabel.textContent = standalone
+        ? "Conserver la piste audio du Rush IA dans le fichier final"
+        : "Remuxer automatiquement l'audio du Rush Source dans le fichier final";
+    }
+
+    if (source.has_audio) {
+      checkAudio.disabled = false;
+      checkAudio.checked = true;
+      audioHint.textContent = standalone
+        ? `(piste IA : ${source.audio_codec})`
+        : `(piste source : ${source.audio_codec})`;
+    } else {
+      checkAudio.disabled = true;
+      checkAudio.checked = false;
+      audioHint.textContent = standalone
+        ? "(aucune piste audio détectée sur le Rush IA)"
+        : "(aucune piste audio détectée sur le Rush Source)";
+    }
+
+    panelAnalysis.classList.remove("hidden");
+    panelOptions.classList.remove("hidden");
+  }
+
+  btnAnalyze.addEventListener("click", () => runAnalyze());
+
+  btnProcess.addEventListener("click", async () => {
+    btnProcess.disabled = true;
+    btnAnalyze.disabled = true;
+    panelProgress.classList.remove("hidden");
+    resultBox.classList.add("hidden");
+    btnDownload.disabled = false;
+    clearError();
+
+    if (!currentJobId) {
+      if (!aiFile) {
+        showError("Veuillez sélectionner un Rush IA.");
+        btnProcess.disabled = false;
+        updateAnalyzeReady();
+        return;
+      }
+      progressLabel.textContent = "Nouvelle analyse des rushs avant resynchronisation...";
+      const newId = await runAnalyze({ silent: true });
+      if (!newId) {
+        btnProcess.disabled = false;
+        updateAnalyzeReady();
+        return;
+      }
+    }
+
+    progressLabel.textContent = "Calcul Optical Flow (minterpolate) en cours...";
+    progressPercent.textContent = "0%";
+    progressBar.style.width = "0%";
+    statFrames.textContent = "0 / 0";
+    statFps.textContent = "0 fps";
+    statSpeed.textContent = "—";
+    statEta.textContent = "—";
+
+    try {
+      const res = await fetch(`/api/process/${currentJobId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          quality: selectQuality.value,
+          codec: selectCodec.value,
+          remux_audio: checkAudio.checked && !checkAudio.disabled,
+        }),
+      });
+      if (res.status === 404 && aiFile) {
+        progressLabel.textContent = "Session expirée, ré-analyse en cours...";
+        const newId = await runAnalyze({ silent: true });
+        if (!newId) throw new Error("Impossible de relancer l'analyse.");
+        const retryRes = await fetch(`/api/process/${newId}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            quality: selectQuality.value,
+            codec: selectCodec.value,
+            remux_audio: checkAudio.checked && !checkAudio.disabled,
+          }),
+        });
+        const retryData = await retryRes.json();
+        if (!retryRes.ok) throw new Error(retryData.detail || "Impossible de démarrer le traitement.");
+        listenProgress(newId);
+        return;
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Impossible de démarrer le traitement.");
+
+      listenProgress(currentJobId);
+    } catch (err) {
+      showError(err.message);
+      btnProcess.disabled = false;
+      updateAnalyzeReady();
+    }
+  });
+
+  function listenProgress(jobId) {
+    if (eventSource) eventSource.close();
+    eventSource = new EventSource(`/api/progress/${jobId}`);
+
+    eventSource.onmessage = (evt) => {
+      const data = JSON.parse(evt.data);
+      const p = data.progress || {};
+
+      progressPercent.textContent = `${p.percent ?? 0}%`;
+      progressBar.style.width = `${p.percent ?? 0}%`;
+      statFrames.textContent = `${p.frame ?? 0} / ${p.total_frames ?? 0}`;
+      statFps.textContent = `${p.fps ?? 0} fps`;
+      statSpeed.textContent = p.speed || "—";
+      statEta.textContent = formatEta(p.eta_seconds);
+
+      if (data.status === "completed") {
+        eventSource.close();
+        eventSource = null;
+        progressLabel.textContent = "Rendu terminé.";
+        btnProcess.disabled = false;
+        updateAnalyzeReady();
+
+        resultFilename.textContent = data.output_filename || "output.mp4";
+        if (data.output_meta) {
+          const m = data.output_meta;
+          resultVerify.textContent =
+            `Sortie vérifiée : ${m.fps_label} fps | ${m.nb_frames} frames | ${m.duration.toFixed(2)}s | ` +
+            `${m.width}×${m.height} | Audio : ${m.has_audio ? m.audio_codec : "aucun"}`;
+        }
+        resultBox.classList.remove("hidden");
+      } else if (data.status === "error" || data.status === "cancelled") {
+        eventSource.close();
+        eventSource = null;
+        progressLabel.textContent = "Échec du traitement.";
+        showError(data.error || "Erreur inconnue.");
+        btnProcess.disabled = false;
+        updateAnalyzeReady();
+      }
+    };
+
+    eventSource.onerror = () => {
+      if (eventSource) {
+        eventSource.close();
+        eventSource = null;
+      }
+      btnProcess.disabled = false;
+      updateAnalyzeReady();
+    };
+  }
+
+  btnDownload.addEventListener("click", () => {
+    if (!currentJobId) {
+      showError("Le fichier n'est plus disponible. Relancez la resynchronisation.");
+      return;
+    }
+    window.location.href = `/api/download/${currentJobId}?auto_cleanup=false`;
+    analyzeStatus.textContent =
+      "Téléchargement lancé. Vous pouvez ajuster les paramètres et relancer un rendu, ou cliquer sur « Supprimer les temporaires ».";
+  });
+
+  function resetPanelsAfterCleanup(message) {
+    if (eventSource) {
+      eventSource.close();
+      eventSource = null;
+    }
+    currentJobId = null;
+    panelAnalysis.classList.add("hidden");
+    panelOptions.classList.add("hidden");
+    panelProgress.classList.add("hidden");
+    resultBox.classList.add("hidden");
+    clearError();
+    btnProcess.disabled = false;
+    btnDownload.disabled = false;
+    updateAnalyzeReady();
+    analyzeStatus.textContent = message;
+  }
+
+  btnCleanupJob.addEventListener("click", async () => {
+    const jobId = currentJobId;
+    if (!jobId) {
+      resetPanelsAfterCleanup("Aucun fichier temporaire actif à supprimer.");
+      return;
+    }
+    try {
+      const res = await fetch(`/api/cleanup/${jobId}`, { method: "DELETE" });
+      const data = await res.json();
+      resetPanelsAfterCleanup(
+        data.cleaned
+          ? "Fichiers temporaires de la session supprimés."
+          : "Aucun fichier temporaire restant pour cette session."
+      );
+    } catch (err) {
+      showError(`Erreur lors du nettoyage : ${err.message}`);
+    }
+  });
+
+  btnCleanupAll.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/api/cleanup-all", { method: "POST" });
+      const data = await res.json();
+      resetPanelsAfterCleanup(
+        `Nettoyage effectué (${data.cleaned_count} session(s) supprimée(s)).`
+      );
+    } catch (err) {
+      showError(`Erreur lors du nettoyage : ${err.message}`);
+    }
+  });
+})();

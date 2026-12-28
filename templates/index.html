@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FPS Transcoder — Resynchro Rush IA</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark"></div>
+        <div>
+          <h1>FPS Transcoder <span class="version-tag">v{{ app_version }}</span></h1>
+          <p class="subtitle">Resynchronisation frame-accurate par Optical Flow / RIFE</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="ffmpeg-badge" title="{{ ffmpeg_version }}">FFmpeg OK</span>
+        <span class="ffmpeg-badge {% if not rife_status.available %}badge-muted{% endif %}"
+              title="{% if rife_status.available %}{{ rife_status.path }} ({{ rife_status.model }}){% else %}Optionnel : placer rife-ncnn-vulkan dans tools/rife-ncnn-vulkan/{% endif %}">
+          {% if rife_status.available %}RIFE OK{% else %}RIFE absent{% endif %}
+        </span>
+        <button id="btn-cleanup-all" class="btn btn-ghost btn-sm" type="button">
+          Nettoyer les temporaires
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <!-- Étape 1 : Sélection des rushs -->
+      <section class="panel">
+        <div class="panel-header">
+          <span class="step-tag">01</span>
+          <h2>Rushs en entrée</h2>
+        </div>
+
+        <div class="drop-grid">
+          <label class="dropzone" id="drop-source" for="input-source">
+            <input id="input-source" type="file" accept="video/*,.mov,.mp4,.mxf,.mkv,.webm,.avi" hidden />
+            <div class="drop-label">RUSH SOURCE (Référence — optionnel)</div>
+            <div class="drop-hint">Glisser-déposer ou laisser vide pour un simple changement de FPS</div>
+            <div class="drop-filename" id="name-source">Aucun fichier sélectionné (mode autonome)</div>
+          </label>
+
+          <label class="dropzone" id="drop-ai" for="input-ai">
+            <input id="input-ai" type="file" accept="video/*,.mov,.mp4,.mxf,.mkv,.webm,.avi" hidden />
+            <div class="drop-label">RUSH IA (À convertir / resynchroniser)</div>
+            <div class="drop-hint">Glisser-déposer ou cliquer pour sélectionner</div>
+            <div class="drop-filename" id="name-ai">Aucun fichier sélectionné</div>
+          </label>
+        </div>
+
+        <div class="analyze-bar">
+          <div class="inline-fps-field" id="target-fps-wrap">
+            <label for="select-target-fps">FPS cible (sans source)</label>
+            <select id="select-target-fps">
+              <option value="25" selected>25 fps</option>
+              <option value="30">30 fps</option>
+              <option value="29.97">29.97 fps</option>
+              <option value="50">50 fps</option>
+              <option value="60">60 fps</option>
+              <option value="24">24 fps</option>
+            </select>
+          </div>
+          <button id="btn-analyze" class="btn btn-secondary" type="button" disabled>
+            Analyser avec ffprobe
+          </button>
+          <span id="analyze-status" class="status-text"></span>
+        </div>
+      </section>
+
+      <!-- Étape 2 : Analyse ffprobe -->
+      <section class="panel hidden" id="panel-analysis">
+        <div class="panel-header">
+          <span class="step-tag">02</span>
+          <h2>Analyse ffprobe &amp; Plan de synchronisation</h2>
+        </div>
+
+        <div class="compare-grid">
+          <div class="meta-card meta-source">
+            <div class="meta-card-title">SOURCE <span class="pill pill-amber">Référence</span></div>
+            <div class="meta-filename" id="meta-src-name">—</div>
+            <div class="meta-summary" id="meta-src-summary">—</div>
+            <dl class="meta-dl">
+              <div><dt>Résolution</dt><dd id="meta-src-res">—</dd></div>
+              <div><dt>Codec vidéo</dt><dd id="meta-src-vcodec">—</dd></div>
+              <div><dt>Piste audio</dt><dd id="meta-src-audio">—</dd></div>
+            </dl>
+          </div>
+
+          <div class="meta-card meta-ai">
+            <div class="meta-card-title">RUSH IA <span class="pill pill-cyan">Entrée</span></div>
+            <div class="meta-filename" id="meta-ai-name">—</div>
+            <div class="meta-summary" id="meta-ai-summary">—</div>
+            <dl class="meta-dl">
+              <div><dt>Résolution</dt><dd id="meta-ai-res">—</dd></div>
+              <div><dt>Codec vidéo</dt><dd id="meta-ai-vcodec">—</dd></div>
+              <div><dt>Piste audio</dt><dd id="meta-ai-audio">—</dd></div>
+            </dl>
+          </div>
+        </div>
+
+        <div class="sync-strip">
+          <div class="sync-metric">
+            <span>Facteur setpts</span>
+            <strong id="sync-pts">—</strong>
+          </div>
+          <div class="sync-metric">
+            <span>Drift durée</span>
+            <strong id="sync-drift">—</strong>
+          </div>
+          <div class="sync-metric">
+            <span>Delta frames</span>
+            <strong id="sync-delta">—</strong>
+          </div>
+          <div class="sync-metric">
+            <span>Cible finale</span>
+            <strong id="sync-target">—</strong>
+          </div>
+        </div>
+      </section>
+
+      <!-- Étape 3 : Paramètres & Rendu -->
+      <section class="panel hidden" id="panel-options">
+        <div class="panel-header">
+          <span class="step-tag">03</span>
+          <h2>Paramètres Optical Flow &amp; Export</h2>
+        </div>
+
+        <div class="options-grid">
+          <div class="field">
+            <label for="select-quality">Méthode / Qualité d'interpolation</label>
+            <select id="select-quality">
+              {% for key, preset in presets.items() %}
+              <option value="{{ key }}"
+                      {% if key == 'balanced' %}selected{% endif %}
+                      {% if key == 'rife' and not rife_status.available %}disabled{% endif %}>
+                {{ preset.label }} — {{ preset.description }}{% if key == 'rife' and not rife_status.available %} (non installé){% endif %}
+              </option>
+              {% endfor %}
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="select-codec">Format de sortie</label>
+            <select id="select-codec">
+              <option value="h264" selected>H.264 High Quality (.mp4 — CRF 16, yuv420p)</option>
+              <option value="prores">Apple ProRes 422 HQ (.mov — 10-bit, post-prod)</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row" id="audio-option-row">
+          <input id="check-audio" type="checkbox" checked />
+          <span>Remuxer automatiquement l'audio du Rush Source dans le fichier final</span>
+          <small id="audio-hint"></small>
+        </label>
+
+        <div class="action-row">
+          <button id="btn-process" class="btn btn-primary" type="button">
+            Lancer la resynchronisation
+          </button>
+        </div>
+      </section>
+
+      <!-- Étape 4 : Progression & Téléchargement -->
+      <section class="panel hidden" id="panel-progress">
+        <div class="panel-header">
+          <span class="step-tag">04</span>
+          <h2>Traitement &amp; Export</h2>
+        </div>
+
+        <div class="progress-wrap">
+          <div class="progress-head">
+            <span id="progress-label">Initialisation FFmpeg...</span>
+            <strong id="progress-percent">0%</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-bar" id="progress-bar" style="width: 0%"></div>
+          </div>
+          <div class="progress-stats">
+            <span>Frames : <strong id="stat-frames">0 / 0</strong></span>
+            <span>Cadence : <strong id="stat-fps">0 fps</strong></span>
+            <span>Vitesse : <strong id="stat-speed">—</strong></span>
+            <span>ETA : <strong id="stat-eta">—</strong></span>
+          </div>
+        </div>
+
+        <div class="result-box hidden" id="result-box">
+          <div class="result-info">
+            <div class="result-badge">SYNCHRO VALIDÉE</div>
+            <div class="result-filename" id="result-filename">—</div>
+            <div class="result-verify" id="result-verify">—</div>
+          </div>
+          <div class="result-actions">
+            <button id="btn-download" class="btn btn-primary" type="button">
+              Télécharger le fichier final
+            </button>
+            <button id="btn-cleanup-job" class="btn btn-ghost" type="button">
+              Supprimer les temporaires
+            </button>
+          </div>
+        </div>
+
+        <div class="error-box hidden" id="error-box"></div>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
