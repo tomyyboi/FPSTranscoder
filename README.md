@@ -1,44 +1,37 @@
 # FPS Transcoder
 
-Outil web local (Windows & macOS) pour resynchroniser un rush vidéo IA (ex. 24 fps) sur la durée, le framerate (ex. 25 fps) et le nombre exact de frames d'un rush source original (FFmpeg `minterpolate` ou IA légère **RIFE Vulkan**).
+Outil web local (Windows & macOS) pour convertir le framerate d'un rush vidéo IA (ex. 24 fps) ou le resynchroniser frame-accurate sur la durée, le framerate (ex. 25 fps) et le nombre exact de frames d'un rush source original, via FFmpeg (`minterpolate` / `blend`) ou **RIFE Vulkan** (IA légère, sans PyTorch/CUDA).
 
-## Installation & lancement en 1 clic
+## Fonctionnalités
+
+- **Mode synchro** : aligne un Rush IA sur la durée, le FPS et le nombre exact de frames d'un Rush Source (avec remux audio optionnel).
+- **Mode autonome** : convertit un Rush IA seul vers le FPS cible choisi (`24`, `25`, `29.97`, `30`, `50`, `60 fps`).
+- **Moteurs d'interpolation** : `blend`, `minterpolate` (`fast` / `balanced` / `high`) et **RIFE Vulkan**.
+- **Fidélité colorimétrique** : préservation des tags et matrices couleur (`bt709`, plage `tv`/`pc`).
+- **Export** : H.264 `.mp4` (CRF 16) ou Apple ProRes 422 HQ `.mov` (10-bit).
+- **Mises à jour automatiques** au lancement.
+
+## Installation & utilisation
 
 ### Windows
-1. Décompresser le dossier `FPSTranscoder`.
+1. Télécharger le projet (**Code → Download ZIP**) et **extraire tout** le dossier (ne pas lancer depuis WinRAR/Explorateur).
 2. Double-cliquer sur **`run.bat`**.
-   - Tout est installé automatiquement au premier lancement : **FFmpeg** (`Gyan.FFmpeg` via `winget`), **Python 3.12** si absent, l'environnement `.venv`, les dépendances Python et **RIFE Vulkan** (`rife-ncnn-vulkan`).
-3. Le navigateur s'ouvre automatiquement sur `http://127.0.0.1:8000` dès que le serveur est prêt.
+   - Installe automatiquement **FFmpeg**, **Python 3.12** (si absent), les dépendances et **RIFE Vulkan**.
+3. Le navigateur s'ouvre automatiquement sur `http://127.0.0.1:8000`.
 
 ### macOS
-1. Décompresser le dossier `FPSTranscoder`.
+1. Télécharger et extraire le dossier `FPSTranscoder`.
 2. Dans le Terminal :
    ```bash
    cd FPSTranscoder
    chmod +x run.sh
    ./run.sh
    ```
-   - Installe automatiquement **FFmpeg** (via Homebrew si présent), le `.venv`, les dépendances Python et **RIFE Vulkan**.
+   - Installe automatiquement **FFmpeg** (via Homebrew si présent), les dépendances et **RIFE Vulkan**.
 
-> Note : laisser la fenêtre terminal ouverte pendant l'utilisation de l'outil ; fermer la fenêtre arrête le serveur.
+> Laisser la fenêtre terminal ouverte pendant l'utilisation ; la fermer arrête le serveur.
 
-## Mises à jour automatiques (GitHub)
-
-1. Renseigner le dépôt dans `update_config.json` (ex. `"repo": "ton-pseudo/FPSTranscoder"`).
-2. Envoyer le zip initial (`python package.py`) une seule fois à tes amis.
-3. Pour publier une mise à jour : incrémenter `VERSION` (ex. `1.0.1`) puis `git push`.
-   - Au prochain lancement de `run.bat` ou `run.sh`, `update.py` met automatiquement à jour le code (et `requirements.txt` si modifié) sans toucher à `.venv`, `tools/` ni `update_config.json`.
-   - Option `"mode": "release"` disponible dans `update_config.json` pour suivre uniquement les GitHub Releases.
-
-## Partager l'outil à quelqu'un
-
-Pour générer un zip propre (sans `.venv`, `__pycache__` ni `tools/`) :
-```bash
-python package.py
-```
-Envoie le fichier `FPSTranscoder.zip` généré.
-
-## Installation manuelle (avancé)
+## Installation manuelle
 
 - **FFmpeg :** `winget install Gyan.FFmpeg` (Windows) ou `brew install ffmpeg` (macOS).
 - **Lancement :**
