@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FPS Transcoder — Resynchro Rush IA</title>
-  <link rel="stylesheet" href="/static/style.css" />
+  <link rel="stylesheet" href="/static/style.css?v={{ app_version }}" />
 </head>
 <body>
   <div class="app-shell">
@@ -45,23 +45,38 @@
           </label>
 
           <label class="dropzone" id="drop-ai" for="input-ai">
-            <input id="input-ai" type="file" accept="video/*,.mov,.mp4,.mxf,.mkv,.webm,.avi" hidden />
-            <div class="drop-label">RUSH IA (À convertir / resynchroniser)</div>
-            <div class="drop-hint">Glisser-déposer ou cliquer pour sélectionner</div>
+            <input id="input-ai" type="file" multiple accept="video/*,image/*,.mov,.mp4,.mxf,.mkv,.webm,.avi,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.zip" hidden />
+            <div class="drop-label">RUSH IA ou SUITE D'IMAGES</div>
+            <div class="drop-hint">Vidéo unique, sélection multiple d'images ou archive .zip</div>
             <div class="drop-filename" id="name-ai">Aucun fichier sélectionné</div>
           </label>
         </div>
 
         <div class="analyze-bar">
+          <div class="inline-fps-field hidden" id="source-fps-wrap">
+            <label for="select-source-fps">FPS source (suite)</label>
+            <select id="select-source-fps">
+              <option value="24">24 fps</option>
+              <option value="23.976">23.976 fps</option>
+              <option value="25" selected>25 fps</option>
+              <option value="29.97">29.97 fps</option>
+              <option value="30">30 fps</option>
+              <option value="50">50 fps</option>
+              <option value="59.94">59.94 fps</option>
+              <option value="60">60 fps</option>
+            </select>
+          </div>
           <div class="inline-fps-field" id="target-fps-wrap">
             <label for="select-target-fps">FPS cible (sans source)</label>
             <select id="select-target-fps">
-              <option value="25" selected>25 fps</option>
-              <option value="30">30 fps</option>
-              <option value="29.97">29.97 fps</option>
-              <option value="50">50 fps</option>
-              <option value="60">60 fps</option>
               <option value="24">24 fps</option>
+              <option value="23.976">23.976 fps</option>
+              <option value="25" selected>25 fps</option>
+              <option value="29.97">29.97 fps</option>
+              <option value="30">30 fps</option>
+              <option value="50">50 fps</option>
+              <option value="59.94">59.94 fps</option>
+              <option value="60">60 fps</option>
             </select>
           </div>
           <button id="btn-analyze" class="btn btn-secondary" type="button" disabled>
@@ -148,6 +163,7 @@
             <select id="select-codec">
               <option value="h264" selected>H.264 High Quality (.mp4 — CRF 16, yuv420p)</option>
               <option value="prores">Apple ProRes 422 HQ (.mov — 10-bit, post-prod)</option>
+              <option value="png_seq">Suite d'images PNG (.zip — lossless, sans perte)</option>
             </select>
           </div>
         </div>
@@ -209,6 +225,6 @@
     </main>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v={{ app_version }}"></script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import time
+import zipfile
 from dataclasses import asdict, dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -14,6 +15,7 @@ from typing import Callable, Optional
 
 BASE_DIR = Path(__file__).resolve().parent
 RIFE_MODEL_PREFERENCE = ("rife-v4.6", "rife-v4", "rife-HD", "rife-UHD", "rife-v3.1", "rife-v2.3")
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"}
 
 
 class FFmpegNotFoundError(RuntimeError):
@@ -354,10 +356,135 @@ def sanitize_stem(filename: str) -> str:
     return stem or "rush_ia"
 
 
+def natural_sort_key(text: str) -> list[int | str]:
+    """Sort filenames naturally (frame_2.png before frame_10.png)."""
+    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", text)]
+
+
+def _parse_fps_str(fps_str: str) -> tuple[str, float, str]:
+    known = {
+        "24": ("24/1", 24.0, "24"),
+        "23.976": ("24000/1001", 24000 / 1001, "23.976"),
+        "25": ("25/1", 25.0, "25"),
+        "29.97": ("30000/1001", 30000 / 1001, "29.97"),
+        "30": ("30/1", 30.0, "30"),
+        "50": ("50/1", 50.0, "50"),
+        "59.94": ("60000/1001", 60000 / 1001, "59.94"),
+        "60": ("60/1", 60.0, "60"),
+    }
+    key = (fps_str or "25").strip()
+    if key in known:
+        return known[key]
+    frac = Fraction(key).limit_denominator(1001)
+    fps = float(frac)
+    if fps <= 0 or fps > 240:
+        raise ValueError(f"FPS invalide : {fps_str}")
+    return f"{frac.numerator}/{frac.denominator}", fps, _format_fps_label(fps)
+
+
+def extract_zip_images(zip_path: Path, dest_dir: Path) -> list[Path]:
+    """Extract image files from a ZIP archive safely and return them sorted naturally."""
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    extracted: list[Path] = []
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        members = [
+            m for m in zf.infolist()
+            if not m.is_dir()
+            and "__MACOSX" not in m.filename
+            and not Path(m.filename).name.startswith(".")
+            and Path(m.filename).suffix.lower() in IMAGE_EXTENSIONS
+        ]
+        members.sort(key=lambda m: natural_sort_key(m.filename))
+        for idx, member in enumerate(members, start=1):
+            ext = Path(member.filename).suffix.lower()
+            out_path = dest_dir / f"raw_{idx:08d}{ext}"
+            with zf.open(member, "r") as src, out_path.open("wb") as dst:
+                shutil.copyfileobj(src, dst)
+            extracted.append(out_path)
+    if not extracted:
+        raise ValueError("Aucune image valide détectée dans l'archive ZIP.")
+    return extracted
+
+
+def prepare_image_sequence(
+    image_paths: list[Path],
+    seq_dir: Path,
+    source_fps: str,
+    display_name: str,
+) -> tuple[Path, VideoMetadata]:
+    """Normalize an ordered list of images into seq_dir/%08d.png and return its VideoMetadata."""
+    if not image_paths:
+        raise ValueError("Aucune image fournie pour la suite d'images.")
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    r_frame_rate, fps, fps_label = _parse_fps_str(source_fps)
+
+    exts = {p.suffix.lower() for p in image_paths}
+    all_png = exts == {".png"}
+    total_bytes = 0
+    for idx, src in enumerate(image_paths, start=1):
+        dst = seq_dir / f"{idx:08d}.png"
+        total_bytes += src.stat().st_size
+        if all_png:
+            shutil.copy2(src, dst)
+        else:
+            conv = subprocess.run(
+                ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), str(dst)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if conv.returncode != 0:
+                raise RuntimeError(f"Conversion PNG échouée sur '{src.name}' : {conv.stderr.strip()}")
+
+    first_meta = probe_video(seq_dir / "00000001.png", display_name)
+    nb_frames = len(image_paths)
+    duration = nb_frames / fps
+
+    meta = VideoMetadata(
+        filename=display_name,
+        duration=duration,
+        r_frame_rate=r_frame_rate,
+        fps=fps,
+        fps_label=fps_label,
+        nb_frames=nb_frames,
+        width=first_meta.width,
+        height=first_meta.height,
+        video_codec="png_sequence",
+        has_audio=False,
+        audio_codec=None,
+        file_size_bytes=total_bytes,
+        color_space=first_meta.color_space or ("bt709" if (first_meta.width >= 1000 or first_meta.height >= 700) else None),
+        color_transfer=first_meta.color_transfer or ("bt709" if (first_meta.width >= 1000 or first_meta.height >= 700) else None),
+        color_primaries=first_meta.color_primaries or ("bt709" if (first_meta.width >= 1000 or first_meta.height >= 700) else None),
+        color_range="pc",
+    )
+    return seq_dir, meta
+
+
+def zip_png_sequence(png_dir: Path, output_zip: Path, target_frames: int) -> int:
+    """Ensure exact frame count and package %08d.png files into a ZIP archive."""
+    generated = sorted(p for p in png_dir.iterdir() if p.suffix.lower() == ".png")
+    if not generated:
+        raise RuntimeError("Aucune image PNG générée pour l'archive de sortie.")
+
+    selected = generated[:target_frames]
+    while len(selected) < target_frames:
+        selected.append(selected[-1])
+
+    with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_STORED) as zf:
+        for idx, frame_path in enumerate(selected, start=1):
+            zf.write(frame_path, arcname=f"frame_{idx:08d}.png")
+    return len(selected)
+
+
 def build_output_filename(ai_filename: str, source_meta: VideoMetadata, codec: str) -> str:
-    ext = "mov" if codec == "prores" else "mp4"
     fps_tag = source_meta.fps_label.replace(".", "p")
     stem = sanitize_stem(ai_filename)
+    if codec == "png_seq":
+        return f"{stem}_synced_{fps_tag}fps_png.zip"
+    ext = "mov" if codec == "prores" else "mp4"
     return f"{stem}_synced_{fps_tag}fps.{ext}"
 
 
@@ -370,11 +497,12 @@ def build_ffmpeg_command(
     quality: str = "balanced",
     codec: str = "h264",
     remux_audio: bool = True,
+    ai_is_sequence: bool = False,
 ) -> list[str]:
     """Construct the ffmpeg command for optical-flow resynchronization and optional audio remux."""
     if quality not in QUALITY_PRESETS:
         raise ValueError(f"Qualité invalide : {quality}")
-    if codec not in ("h264", "prores"):
+    if codec not in ("h264", "prores", "png_seq"):
         raise ValueError(f"Codec invalide : {codec}")
 
     pts_factor = source_meta.duration / ai_meta.duration
@@ -395,11 +523,13 @@ def build_ffmpeg_command(
         "-progress",
         "pipe:1",
         "-nostats",
-        "-i",
-        str(ai_path),
     ]
+    if ai_is_sequence:
+        cmd.extend(["-framerate", ai_meta.r_frame_rate, "-start_number", "1", "-i", str(ai_path / "%08d.png")])
+    else:
+        cmd.extend(["-i", str(ai_path)])
 
-    use_audio = remux_audio and source_meta.has_audio
+    use_audio = remux_audio and source_meta.has_audio and codec != "png_seq"
     if use_audio:
         cmd.extend(["-i", str(source_path)])
 
@@ -415,6 +545,12 @@ def build_ffmpeg_command(
         "-frames:v",
         str(source_meta.nb_frames),
     ])
+
+    if codec == "png_seq":
+        output_path.mkdir(parents=True, exist_ok=True)
+        cmd.extend(["-vsync", "cfr", str(output_path / "%08d.png")])
+        return cmd
+
     cmd.extend(_color_output_args(ai_meta))
 
     if codec == "prores":
@@ -594,9 +730,10 @@ def run_rife_transcode(
     remux_audio: bool = True,
     on_progress: Optional[Callable[[dict], None]] = None,
     cancel_check: Optional[Callable[[], bool]] = None,
+    ai_is_sequence: bool = False,
 ) -> None:
-    """Interpolate frames with rife-ncnn-vulkan (GPU/Vulkan) then encode with FFmpeg."""
-    if codec not in ("h264", "prores"):
+    """Interpolate frames with rife-ncnn-vulkan (GPU/Vulkan) then encode with FFmpeg or zip PNGs."""
+    if codec not in ("h264", "prores", "png_seq"):
         raise ValueError(f"Codec invalide : {codec}")
 
     rife_bin = find_rife_binary()
@@ -608,9 +745,10 @@ def run_rife_transcode(
 
     model_dir = find_rife_model(rife_bin)
     target_frames = source_meta.nb_frames
-    in_dir = job_dir / "rife_in"
+    in_dir = ai_path if ai_is_sequence else (job_dir / "rife_in")
     out_dir = job_dir / "rife_out"
-    in_dir.mkdir(parents=True, exist_ok=True)
+    if not ai_is_sequence:
+        in_dir.mkdir(parents=True, exist_ok=True)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     def _emit(frame: int, percent: float, fps: float = 0.0, speed: str = "N/A", eta: Optional[float] = None) -> None:
@@ -627,38 +765,40 @@ def run_rife_transcode(
             )
 
     try:
-        # 1) Extract AI frames to PNG preserving exact YUV color matrix & range
         matrix = _resolve_color_matrix(ai_meta)
         color_range = _resolve_color_range(ai_meta)
-        extract_vf = (
-            f"scale=in_color_matrix={matrix}:in_range={color_range}:out_range=full:"
-            "flags=accurate_rnd+full_chroma_int,format=rgb24"
-        )
-        extract_cmd = [
-            "ffmpeg",
-            "-y",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-            str(ai_path),
-            "-vf",
-            extract_vf,
-            str(in_dir / "%08d.png"),
-        ]
-        _emit(0, 2.0, speed="extract")
-        extract_res = subprocess.run(
-            extract_cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-        )
-        if extract_res.returncode != 0:
-            raise RuntimeError(f"Extraction PNG échouée : {extract_res.stderr.strip()}")
-        if cancel_check and cancel_check():
-            raise RuntimeError("Traitement annulé par l'utilisateur.")
+
+        if not ai_is_sequence:
+            # 1) Extract AI frames to PNG preserving exact YUV color matrix & range
+            extract_vf = (
+                f"scale=in_color_matrix={matrix}:in_range={color_range}:out_range=full:"
+                "flags=accurate_rnd+full_chroma_int,format=rgb24"
+            )
+            extract_cmd = [
+                "ffmpeg",
+                "-y",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-i",
+                str(ai_path),
+                "-vf",
+                extract_vf,
+                str(in_dir / "%08d.png"),
+            ]
+            _emit(0, 2.0, speed="extract")
+            extract_res = subprocess.run(
+                extract_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+            if extract_res.returncode != 0:
+                raise RuntimeError(f"Extraction PNG échouée : {extract_res.stderr.strip()}")
+            if cancel_check and cancel_check():
+                raise RuntimeError("Traitement annulé par l'utilisateur.")
 
         _emit(0, 12.0, speed="rife")
 
@@ -708,6 +848,12 @@ def run_rife_transcode(
         generated = sorted(p for p in out_dir.iterdir() if p.suffix.lower() == ".png")
         if not generated:
             raise RuntimeError("RIFE n'a généré aucune image de sortie.")
+
+        if codec == "png_seq":
+            _emit(min(len(generated), target_frames), 90.0, speed="zip")
+            zip_png_sequence(out_dir, output_path, target_frames)
+            _emit(target_frames, 100.0, speed="done")
+            return
 
         _emit(min(len(generated), target_frames), 86.0, speed="encode")
 
@@ -770,5 +916,6 @@ def run_rife_transcode(
             cancel_check=cancel_check,
         )
     finally:
-        shutil.rmtree(in_dir, ignore_errors=True)
+        if not ai_is_sequence:
+            shutil.rmtree(in_dir, ignore_errors=True)
         shutil.rmtree(out_dir, ignore_errors=True)
