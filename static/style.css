@@ -86,6 +86,23 @@ body {
   gap: 10px;
 }
 
+.lang-select {
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border-hi);
+  border-radius: 6px;
+  padding: 4px 8px;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  outline: none;
+}
+
+.lang-select:focus {
+  border-color: var(--amber);
+}
+
 .ffmpeg-badge {
   font-family: var(--mono);
   font-size: 0.72rem;

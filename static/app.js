@@ -1,4 +1,7 @@
 (() => {
+  const { t, setLang, getLang, applyStaticTranslations } = window.i18n;
+
+  const selectLang = document.getElementById("select-lang");
   const inputSource = document.getElementById("input-source");
   const inputAi = document.getElementById("input-ai");
   const dropSource = document.getElementById("drop-source");
@@ -17,6 +20,7 @@
   const panelProgress = document.getElementById("panel-progress");
 
   const checkAudio = document.getElementById("check-audio");
+  const audioLabel = document.getElementById("audio-label");
   const audioHint = document.getElementById("audio-hint");
   const selectQuality = document.getElementById("select-quality");
   const selectCodec = document.getElementById("select-codec");
@@ -43,8 +47,31 @@
   let aiIsSequence = false;
   let currentJobId = null;
   let eventSource = null;
+  let lastAnalysisData = null;
+  let lastSourceMeta = null;
+  let lastOutputMeta = null;
 
   const IMAGE_EXTS = new Set([".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp"]);
+
+  // Init language
+  selectLang.value = getLang();
+  applyStaticTranslations();
+
+  selectLang.addEventListener("change", () => {
+    setLang(selectLang.value);
+  });
+
+  document.addEventListener("langchange", () => {
+    if (!sourceFile) nameSource.textContent = t("drop_source_empty");
+    if (aiFiles.length === 0) {
+      nameAi.textContent = t("drop_ai_empty");
+    } else if (aiFiles.length > 1) {
+      nameAi.textContent = t("images_selected", { count: aiFiles.length, first: aiFiles[0].name });
+    }
+    if (lastAnalysisData) renderAnalysis(lastAnalysisData);
+    updateAudioControl(lastSourceMeta);
+    if (lastOutputMeta) renderOutputVerify(lastOutputMeta);
+  });
 
   function getExt(name) {
     const i = name.lastIndexOf(".");
@@ -77,35 +104,31 @@
   }
 
   function updateAudioControl(sourceMeta) {
-    const audioLabel = document.querySelector("#audio-option-row span");
     const isPngOut = selectCodec.value === "png_seq";
     if (isPngOut) {
       checkAudio.disabled = true;
       checkAudio.checked = false;
-      audioHint.textContent = "(non applicable pour une suite d'images PNG)";
+      audioHint.textContent = t("audio_hint_png");
       return;
     }
     if (audioLabel) {
-      audioLabel.textContent = !sourceFile
-        ? "Conserver la piste audio du Rush IA dans le fichier final"
-        : "Remuxer automatiquement l'audio du Rush Source dans le fichier final";
+      audioLabel.textContent = !sourceFile ? t("audio_keep_ai") : t("audio_remux_source");
     }
     if (sourceMeta && sourceMeta.has_audio) {
       checkAudio.disabled = false;
       checkAudio.checked = true;
       audioHint.textContent = !sourceFile
-        ? `(piste IA : ${sourceMeta.audio_codec})`
-        : `(piste source : ${sourceMeta.audio_codec})`;
+        ? t("audio_hint_ai", { codec: sourceMeta.audio_codec })
+        : t("audio_hint_source", { codec: sourceMeta.audio_codec });
     } else {
       checkAudio.disabled = true;
       checkAudio.checked = false;
       audioHint.textContent = !sourceFile
-        ? "(aucune piste audio détectée)"
-        : "(aucune piste audio détectée sur le Rush Source)";
+        ? t("audio_hint_none_standalone")
+        : t("audio_hint_none_source");
     }
   }
 
-  let lastSourceMeta = null;
   selectCodec.addEventListener("change", () => updateAudioControl(lastSourceMeta));
 
   async function collectDroppedFiles(dataTransfer) {
@@ -182,20 +205,16 @@
       const data = await res.json();
       renderAnalysis(data);
     } catch (_) {
-      // Ignore transient errors; /api/process also sends current FPS overrides.
+      // /api/process also sends current FPS overrides.
     }
   }
 
   selectTargetFps.addEventListener("change", () => {
-    if (currentJobId && !sourceFile) {
-      applyFpsUpdate();
-    }
+    if (currentJobId && !sourceFile) applyFpsUpdate();
   });
 
   selectSourceFps.addEventListener("change", () => {
-    if (currentJobId && aiIsSequence) {
-      applyFpsUpdate();
-    }
+    if (currentJobId && aiIsSequence) applyFpsUpdate();
   });
 
   bindDropzone(dropSource, inputSource, (files) => {
@@ -212,7 +231,7 @@
     if (files.length === 1) {
       nameAi.textContent = files[0].name;
     } else {
-      nameAi.textContent = `${files.length} images sélectionnées (${files[0].name} …)`;
+      nameAi.textContent = t("images_selected", { count: files.length, first: files[0].name });
     }
     if (aiIsSequence) {
       selectCodec.value = "png_seq";
@@ -246,7 +265,7 @@
     }
 
     btnAnalyze.disabled = true;
-    analyzeStatus.textContent = "Upload et analyse ffprobe en cours...";
+    analyzeStatus.textContent = t("status_analyzing");
     if (!silent) {
       panelAnalysis.classList.add("hidden");
       panelOptions.classList.add("hidden");
@@ -274,14 +293,14 @@
     try {
       const res = await fetch("/api/analyze", { method: "POST", body: form });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Erreur lors de l'analyse.");
+      if (!res.ok) throw new Error(data.detail || t("err_analyze"));
 
       currentJobId = data.job_id;
       renderAnalysis(data);
-      analyzeStatus.textContent = "Analyse terminée.";
+      analyzeStatus.textContent = t("status_analyzed");
       return currentJobId;
     } catch (err) {
-      analyzeStatus.textContent = `Erreur : ${err.message}`;
+      analyzeStatus.textContent = t("status_error", { message: err.message });
       showError(err.message);
       return null;
     } finally {
@@ -290,18 +309,19 @@
   }
 
   function renderAnalysis(data) {
+    lastAnalysisData = data;
     const { source, ai, sync_plan, standalone } = data;
 
     document.getElementById("meta-src-name").textContent = standalone
-      ? `Cible virtuelle — ${sync_plan.target_fps} fps (sans Rush Source)`
+      ? t("virtual_target_name", { fps: sync_plan.target_fps })
       : source.filename;
     document.getElementById("meta-src-summary").textContent =
       `${source.fps_label} fps | ${source.nb_frames} frames | ${source.duration.toFixed(2)}s`;
     document.getElementById("meta-src-res").textContent = `${source.width}×${source.height}`;
     document.getElementById("meta-src-vcodec").textContent = source.video_codec;
     document.getElementById("meta-src-audio").textContent = source.has_audio
-      ? `Oui (${source.audio_codec})`
-      : "Aucune";
+      ? t("audio_yes", { codec: source.audio_codec })
+      : t("audio_none");
 
     document.getElementById("meta-ai-name").textContent = ai.filename;
     document.getElementById("meta-ai-summary").textContent =
@@ -309,8 +329,8 @@
     document.getElementById("meta-ai-res").textContent = `${ai.width}×${ai.height}`;
     document.getElementById("meta-ai-vcodec").textContent = ai.video_codec;
     document.getElementById("meta-ai-audio").textContent = ai.has_audio
-      ? `Oui (${ai.audio_codec})`
-      : "Aucune";
+      ? t("audio_yes", { codec: ai.audio_codec })
+      : t("audio_none");
 
     document.getElementById("sync-pts").textContent = `×${sync_plan.pts_factor}`;
     const driftSign = sync_plan.duration_drift_ms >= 0 ? "+" : "";
@@ -327,6 +347,16 @@
     panelOptions.classList.remove("hidden");
   }
 
+  function renderOutputVerify(m) {
+    resultVerify.textContent = t("result_verify", {
+      fps: m.fps_label,
+      frames: m.nb_frames,
+      duration: m.duration.toFixed(2),
+      res: `${m.width}×${m.height}`,
+      audio: m.has_audio ? m.audio_codec : t("result_audio_none"),
+    });
+  }
+
   btnAnalyze.addEventListener("click", () => runAnalyze());
 
   btnProcess.addEventListener("click", async () => {
@@ -339,12 +369,12 @@
 
     if (!currentJobId) {
       if (aiFiles.length === 0) {
-        showError("Veuillez sélectionner un Rush IA ou une suite d'images.");
+        showError(t("err_no_ai"));
         btnProcess.disabled = false;
         updateAnalyzeReady();
         return;
       }
-      progressLabel.textContent = "Nouvelle analyse des rushs avant resynchronisation...";
+      progressLabel.textContent = t("progress_reanalyze");
       const newId = await runAnalyze({ silent: true });
       if (!newId) {
         btnProcess.disabled = false;
@@ -353,7 +383,7 @@
       }
     }
 
-    progressLabel.textContent = "Calcul Optical Flow (minterpolate) en cours...";
+    progressLabel.textContent = t("progress_running");
     progressPercent.textContent = "0%";
     progressBar.style.width = "0%";
     statFrames.textContent = "0 / 0";
@@ -375,21 +405,21 @@
         body: JSON.stringify(processBody),
       });
       if (res.status === 404 && aiFiles.length > 0) {
-        progressLabel.textContent = "Session expirée, ré-analyse en cours...";
+        progressLabel.textContent = t("progress_expired");
         const newId = await runAnalyze({ silent: true });
-        if (!newId) throw new Error("Impossible de relancer l'analyse.");
+        if (!newId) throw new Error(t("err_reanalyze"));
         const retryRes = await fetch(`/api/process/${newId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(processBody),
         });
         const retryData = await retryRes.json();
-        if (!retryRes.ok) throw new Error(retryData.detail || "Impossible de démarrer le traitement.");
+        if (!retryRes.ok) throw new Error(retryData.detail || t("err_start_process"));
         listenProgress(newId);
         return;
       }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Impossible de démarrer le traitement.");
+      if (!res.ok) throw new Error(data.detail || t("err_start_process"));
 
       listenProgress(currentJobId);
     } catch (err) {
@@ -417,23 +447,21 @@
       if (data.status === "completed") {
         eventSource.close();
         eventSource = null;
-        progressLabel.textContent = "Rendu terminé.";
+        progressLabel.textContent = t("progress_done");
         btnProcess.disabled = false;
         updateAnalyzeReady();
 
         resultFilename.textContent = data.output_filename || "output.mp4";
         if (data.output_meta) {
-          const m = data.output_meta;
-          resultVerify.textContent =
-            `Sortie vérifiée : ${m.fps_label} fps | ${m.nb_frames} frames | ${m.duration.toFixed(2)}s | ` +
-            `${m.width}×${m.height} | Audio : ${m.has_audio ? m.audio_codec : "aucun"}`;
+          lastOutputMeta = data.output_meta;
+          renderOutputVerify(data.output_meta);
         }
         resultBox.classList.remove("hidden");
       } else if (data.status === "error" || data.status === "cancelled") {
         eventSource.close();
         eventSource = null;
-        progressLabel.textContent = "Échec du traitement.";
-        showError(data.error || "Erreur inconnue.");
+        progressLabel.textContent = t("progress_failed");
+        showError(data.error || t("err_unknown"));
         btnProcess.disabled = false;
         updateAnalyzeReady();
       }
@@ -451,12 +479,11 @@
 
   btnDownload.addEventListener("click", () => {
     if (!currentJobId) {
-      showError("Le fichier n'est plus disponible. Relancez la resynchronisation.");
+      showError(t("err_file_missing"));
       return;
     }
     window.location.href = `/api/download/${currentJobId}?auto_cleanup=false`;
-    analyzeStatus.textContent =
-      "Téléchargement lancé. Vous pouvez ajuster les paramètres et relancer un rendu, ou cliquer sur « Supprimer les temporaires ».";
+    analyzeStatus.textContent = t("status_downloaded");
   });
 
   function resetPanelsAfterCleanup(message) {
@@ -465,6 +492,9 @@
       eventSource = null;
     }
     currentJobId = null;
+    lastAnalysisData = null;
+    lastSourceMeta = null;
+    lastOutputMeta = null;
     panelAnalysis.classList.add("hidden");
     panelOptions.classList.add("hidden");
     panelProgress.classList.add("hidden");
@@ -479,19 +509,17 @@
   btnCleanupJob.addEventListener("click", async () => {
     const jobId = currentJobId;
     if (!jobId) {
-      resetPanelsAfterCleanup("Aucun fichier temporaire actif à supprimer.");
+      resetPanelsAfterCleanup(t("status_no_temp"));
       return;
     }
     try {
       const res = await fetch(`/api/cleanup/${jobId}`, { method: "DELETE" });
       const data = await res.json();
       resetPanelsAfterCleanup(
-        data.cleaned
-          ? "Fichiers temporaires de la session supprimés."
-          : "Aucun fichier temporaire restant pour cette session."
+        data.cleaned ? t("status_temp_deleted") : t("status_temp_none_left")
       );
     } catch (err) {
-      showError(`Erreur lors du nettoyage : ${err.message}`);
+      showError(t("err_cleanup", { message: err.message }));
     }
   });
 
@@ -499,11 +527,9 @@
     try {
       const res = await fetch("/api/cleanup-all", { method: "POST" });
       const data = await res.json();
-      resetPanelsAfterCleanup(
-        `Nettoyage effectué (${data.cleaned_count} session(s) supprimée(s)).`
-      );
+      resetPanelsAfterCleanup(t("status_cleanup_all", { count: data.cleaned_count }));
     } catch (err) {
-      showError(`Erreur lors du nettoyage : ${err.message}`);
+      showError(t("err_cleanup", { message: err.message }));
     }
   });
 })();
