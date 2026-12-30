@@ -1,40 +1,42 @@
 # FPS Transcoder
 
-Outil web local (Windows & macOS) pour convertir le framerate d'un rush vidéo IA (ex. 24 fps) ou le resynchroniser frame-accurate sur la durée, le framerate (ex. 25 fps) et le nombre exact de frames d'un rush source original, via FFmpeg (`minterpolate` / `blend`) ou **RIFE Vulkan** (IA légère, sans PyTorch/CUDA).
+Lightweight local web tool (Windows & macOS) to convert the framerate of an AI video clip (e.g. 24 fps) or image sequence, or resynchronize it frame-accurately to the duration, framerate (e.g. 25 fps), and exact frame count of an original source clip, using FFmpeg (`minterpolate` / `blend`) or **RIFE Vulkan** (lightweight AI, no PyTorch/CUDA required).
 
-## Fonctionnalités
+## Features
 
-- **Mode synchro** : aligne un Rush IA sur la durée, le FPS et le nombre exact de frames d'un Rush Source (avec remux audio optionnel).
-- **Mode autonome** : convertit un Rush IA seul vers le FPS cible choisi (`24`, `25`, `29.97`, `30`, `50`, `60 fps`).
-- **Moteurs d'interpolation** : `blend`, `minterpolate` (`fast` / `balanced` / `high`) et **RIFE Vulkan**.
-- **Fidélité colorimétrique** : préservation des tags et matrices couleur (`bt709`, plage `tv`/`pc`).
-- **Export** : H.264 `.mp4` (CRF 16) ou Apple ProRes 422 HQ `.mov` (10-bit).
-- **Mises à jour automatiques** au lancement.
+- **Sync mode**: matches an AI clip to the duration, FPS, and exact frame count of a Source Clip (with optional audio remux).
+- **Standalone mode**: converts an AI clip without a Source Clip to a target FPS (`23.976`, `24`, `25`, `29.97`, `30`, `50`, `59.94`, `60 fps`).
+- **Image sequences**: supports multiple images, folder drag & drop, or `.zip` archives as input, and lossless PNG sequence (`.zip`) export.
+- **Interpolation engines**: `blend`, `minterpolate` (`fast` / `balanced` / `high`), and **RIFE Vulkan**.
+- **Color fidelity**: preserves color tags and matrix/range (`bt709`, `tv`/`pc`).
+- **Export formats**: H.264 `.mp4` (CRF 16), Apple ProRes 422 HQ `.mov` (10-bit), or PNG sequence `.zip`.
+- **Multilingual UI**: English (default), French, and Spanish.
+- **Auto-updates** on startup.
 
-## Installation & utilisation
+## Installation & Usage
 
 ### Windows
-1. Télécharger le projet (**Code → Download ZIP**) et **extraire tout** le dossier (ne pas lancer depuis WinRAR/Explorateur).
-2. Double-cliquer sur **`run.bat`**.
-   - Installe automatiquement **FFmpeg**, **Python 3.12** (si absent), les dépendances et **RIFE Vulkan**.
-3. Le navigateur s'ouvre automatiquement sur `http://127.0.0.1:8000`.
+1. Download the project (**Code → Download ZIP**) and **extract all** files (do not run directly from WinRAR/File Explorer).
+2. Double-click **`run.bat`**.
+   - Automatically installs **FFmpeg**, **Python 3.12** (if missing), Python dependencies, and **RIFE Vulkan**.
+3. Your browser opens automatically at `http://127.0.0.1:8000`.
 
 ### macOS
-1. Télécharger et extraire le dossier `FPSTranscoder`.
-2. Dans le Terminal :
+1. Download and extract the `FPSTranscoder` folder.
+2. In Terminal:
    ```bash
    cd FPSTranscoder
    chmod +x run.sh
    ./run.sh
    ```
-   - Installe automatiquement **FFmpeg** (via Homebrew si présent), les dépendances et **RIFE Vulkan**.
+   - Automatically installs **FFmpeg** (via Homebrew if available), Python dependencies, and **RIFE Vulkan**.
 
-> Laisser la fenêtre terminal ouverte pendant l'utilisation ; la fermer arrête le serveur.
+> Keep the terminal window open while using the tool; closing it stops the server.
 
-## Installation manuelle
+## Manual Installation
 
-- **FFmpeg :** `winget install Gyan.FFmpeg` (Windows) ou `brew install ffmpeg` (macOS).
-- **Lancement :**
+- **FFmpeg:** `winget install Gyan.FFmpeg` (Windows) or `brew install ffmpeg` (macOS).
+- **Run:**
   ```bash
   python -m pip install -r requirements.txt
   python -m uvicorn app:app --host 127.0.0.1 --port 8000
